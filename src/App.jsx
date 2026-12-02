@@ -1,3 +1,9 @@
+import {
+  createSessionCredential,
+  verifySessionCredential,
+  hasSessionCredential,
+} from "./engine/sessionManager.js";
+
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -249,7 +255,31 @@ function App() {
   const [rotationStatus, setRotationStatus] = useState("");
   const [isRotating, setIsRotating] = useState(false);
 
+  // Phase 7.1: independent browser-tab session protection.
+  const [sessionConfigured, setSessionConfigured] = useState(false);
+  const [sessionUnlocked, setSessionUnlocked] = useState(false);
+  const [sessionPassphrase, setSessionPassphrase] = useState("");
+  const [sessionConfirmPassphrase, setSessionConfirmPassphrase] = useState("");
+  const [sessionError, setSessionError] = useState("");
+  const [sessionStatus, setSessionStatus] = useState("");
+  const [sessionBusy, setSessionBusy] = useState(false);
+
   const fileInput = useRef(null);
+
+  // ========================================
+  // PHASE 7.1: SESSION INITIALIZATION
+  // ========================================
+
+  useEffect(() => {
+    try {
+      setSessionConfigured(hasSessionCredential());
+    } catch (error) {
+      console.error("Session storage initialization failed:", error);
+      setSessionError(
+        "Browser session storage is unavailable. Enable site storage and reload the application."
+      );
+    }
+  }, []);
 
   // ========================================
   // ENGINE SMOKE TEST
@@ -296,6 +326,72 @@ function App() {
     setRotationError("");
     setRotationStatus("");
     setIsRotating(false);
+  };
+
+  // ========================================
+  // PHASE 7.1: CREATE OR VERIFY SESSION
+  // ========================================
+
+  const handleSessionSubmit = async () => {
+    setSessionError("");
+    setSessionStatus("");
+
+    if (sessionPassphrase.length < 12) {
+      setSessionError("Session passphrase must contain at least 12 characters.");
+      return;
+    }
+
+    setSessionBusy(true);
+
+    try {
+      if (!sessionConfigured) {
+        if (sessionPassphrase !== sessionConfirmPassphrase) {
+          throw new Error("Session passphrase and confirmation do not match.");
+        }
+
+        await createSessionCredential(sessionPassphrase);
+        setSessionConfigured(true);
+        setSessionUnlocked(true);
+        setSessionStatus("Session protection configured successfully.");
+      } else {
+        const valid = await verifySessionCredential(sessionPassphrase);
+
+        if (!valid) {
+          throw new Error("Incorrect session passphrase. Access denied.");
+        }
+
+        setSessionUnlocked(true);
+        setSessionStatus("Session unlocked successfully.");
+      }
+
+      setSessionPassphrase("");
+      setSessionConfirmPassphrase("");
+    } catch (error) {
+      setSessionError(error.message || "Unable to verify the session passphrase.");
+    } finally {
+      setSessionBusy(false);
+    }
+  };
+
+  const handleSessionLock = () => {
+    // Clear sensitive workspace values before returning to the lock screen.
+    setText("");
+    setFileName("");
+    setFileSize(0);
+    setSelectedFile(null);
+    setFileResult(null);
+    resetResults();
+
+    if (fileInput.current) {
+      fileInput.current.value = "";
+    }
+
+    setSessionPassphrase("");
+    setSessionConfirmPassphrase("");
+    setSessionError("");
+    setSessionStatus("");
+    setSessionUnlocked(false);
+    setActiveNav("Overview");
   };
 
   // ========================================
@@ -765,6 +861,111 @@ function App() {
   };
 
   // ========================================
+  // PHASE 7.1: SESSION GATE
+  // ========================================
+
+  if (!sessionUnlocked) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#080c14] px-4 py-10 text-slate-200">
+        <section className="w-full max-w-md rounded-2xl border border-teal-400/15 bg-[#101722] p-6 shadow-2xl sm:p-8">
+          <div className="mb-6 flex h-14 w-14 items-center justify-center rounded-2xl border border-teal-400/20 bg-teal-400/10">
+            <ShieldCheck size={30} className="text-teal-300" />
+          </div>
+
+          <p className="text-[10px] font-bold tracking-[0.22em] text-teal-300">
+            PII SENTINEL · SECURE SESSION
+          </p>
+
+          <h1 className="mt-3 text-2xl font-bold text-white">
+            {sessionConfigured ? "Unlock your workspace" : "Set up session protection"}
+          </h1>
+
+          <p className="mt-2 text-sm leading-6 text-slate-400">
+            {sessionConfigured
+              ? "Enter your separate session passphrase to access PII Sentinel."
+              : "Create a session passphrase. This is separate from the passphrase used to encrypt PII data."}
+          </p>
+
+          <form
+            className="mt-6 space-y-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              handleSessionSubmit();
+            }}
+          >
+            <div>
+              <label htmlFor="session-passphrase" className="mb-2 block text-xs font-medium text-slate-300">
+                Session passphrase
+              </label>
+              <input
+                id="session-passphrase"
+                type="password"
+                autoComplete={sessionConfigured ? "current-password" : "new-password"}
+                value={sessionPassphrase}
+                onChange={(event) => setSessionPassphrase(event.target.value)}
+                placeholder="At least 12 characters"
+                minLength={12}
+                required
+                className="w-full rounded-xl border border-white/10 bg-[#0b111d] px-4 py-3 text-sm text-white outline-none transition focus:border-teal-400/50"
+              />
+            </div>
+
+            {!sessionConfigured && (
+              <div>
+                <label htmlFor="session-confirm-passphrase" className="mb-2 block text-xs font-medium text-slate-300">
+                  Confirm session passphrase
+                </label>
+                <input
+                  id="session-confirm-passphrase"
+                  type="password"
+                  autoComplete="new-password"
+                  value={sessionConfirmPassphrase}
+                  onChange={(event) => setSessionConfirmPassphrase(event.target.value)}
+                  placeholder="Re-enter session passphrase"
+                  minLength={12}
+                  required
+                  className="w-full rounded-xl border border-white/10 bg-[#0b111d] px-4 py-3 text-sm text-white outline-none transition focus:border-teal-400/50"
+                />
+              </div>
+            )}
+
+            {sessionError && (
+              <p role="alert" className="rounded-lg border border-red-400/20 bg-red-400/5 p-3 text-xs leading-5 text-red-300">
+                {sessionError}
+              </p>
+            )}
+
+            {sessionStatus && (
+              <p role="status" className="rounded-lg border border-emerald-400/20 bg-emerald-400/5 p-3 text-xs leading-5 text-emerald-300">
+                {sessionStatus}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={sessionBusy || sessionPassphrase.length < 12 || (!sessionConfigured && sessionConfirmPassphrase.length < 12)}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-400 py-3 text-sm font-bold text-slate-950 transition hover:bg-teal-300 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {sessionBusy ? "Please wait..." : sessionConfigured ? "Unlock PII Sentinel" : "Create session"}
+              <ArrowRight size={16} />
+            </button>
+          </form>
+
+          <div className="mt-6 rounded-xl border border-amber-400/10 bg-amber-400/5 p-3">
+            <p className="text-[11px] leading-5 text-amber-200/80">
+              The session verifier is stored in this browser tab's sessionStorage, not the plaintext passphrase. Losing this passphrase means you cannot unlock this configured session. This client-side gate is an access-control layer, not protection against a compromised browser or device.
+            </p>
+          </div>
+
+          <p className="mt-5 text-center text-[10px] text-slate-600">
+            Local session · PBKDF2-SHA256 · Browser tab scope
+          </p>
+        </section>
+      </main>
+    );
+  }
+
+  // ========================================
   // USER INTERFACE
   // ========================================
 
@@ -852,6 +1053,16 @@ function App() {
                 </span>
 
               </div>
+
+              <button
+                type="button"
+                onClick={handleSessionLock}
+                className="flex items-center gap-2 rounded-lg border border-amber-400/20 bg-amber-400/5 px-3 py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-400/10"
+                title="Lock session and clear the current workspace"
+              >
+                <Lock size={14} />
+                <span className="hidden sm:inline">Lock session</span>
+              </button>
 
               <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-sm font-bold text-teal-300">
                 PS
